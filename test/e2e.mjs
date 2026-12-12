@@ -11,7 +11,7 @@ const srv = http.createServer((req, res) => {
   const f = path.join(root, new URL(req.url, 'http://x').pathname.replace(/\/$/, '/index.html'));
   fs.readFile(f, (e, d) => e ? (res.writeHead(404), res.end()) : (res.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html' }), res.end(d)));
 }).listen(8765);
-const url = 'http://localhost:8765/';
+const url = process.env.URL || 'http://localhost:8765/'; // e.g. URL=https://webcam-five-rust.vercel.app/ npm test
 
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const ctx = async () => { const c = await browser.newContext(); await c.grantPermissions(['camera', 'clipboard-read', 'clipboard-write'], { origin: url }); return c; };
