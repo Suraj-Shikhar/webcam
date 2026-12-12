@@ -29,7 +29,7 @@
 
 <main id="cam" hidden>
   <p id="cam-status" role="status">Starting…</p>
-  <p>Phone code: <code id="cam-code"></code></p>
+  <p id="cam-code-row">Phone code: <code id="cam-code"></code></p>
   <button id="flip">Flip camera</button>
   <button class="reset">Reset</button>
   <p>Keep this page open. Settings → Display → Auto-Lock → Never.</p>
@@ -45,7 +45,7 @@
   </div>
   <details>
     <summary>Phone not found automatically?</summary>
-    <label>Phone code (shown on the phone)<input id="code" placeholder="wcam-…"></label>
+    <label>Phone code (shown on the phone)<input id="code" autocapitalize="off" autocomplete="off"></label>
     <button id="use-code">Connect</button>
   </details>
   <button class="reset">Reset</button>
@@ -53,7 +53,6 @@
 
 <video id="view" autoplay muted playsinline hidden></video>
 
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

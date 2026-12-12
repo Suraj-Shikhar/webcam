@@ -1,70 +1,61 @@
-// shortcut: signaling uses the free public PeerJS cloud server; self-host peerjs-server and pass {host, port, path} to new Peer() if it gets unreliable
+// Signaling (the few-second "introduction") goes through several public Nostr relays at once via Trystero, so no single server can take the app down.
+// Video itself flows directly phone → computer over the local network.
+import { joinRoom } from './trystero.js';
+
 const $ = s => document.querySelector(s);
 const ls = localStorage;
 const q = new URLSearchParams(location.search);
-const newId = () => 'wcam-' + crypto.randomUUID().slice(-12);
 const say = (el, t) => { $(el).textContent = t; };
+// identity 'none': devices are recognised by the secret phone code, not by browser profile (OBS and Chrome are different profiles)
+const join = (room, secret) => joinRoom({ appId: 'originrazor-webcam', password: secret, identity: 'none', relayConfig: { redundancy: 8 } }, room);
+// 16 chars from a 31-letter alphabet ≈ 79 random bits; no look-alike letters so it can be typed from the phone screen
+const newCode = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 
-// Phone and PC behind the same router share one public IPv4. ipify answers over IPv4 only, so an IPv6 phone still matches an IPv4 PC.
+// Phone and PC behind the same router share one public IPv4; both services answer over IPv4 only, so an IPv6 phone still matches an IPv4 PC.
 async function lobbyId() {
-  const { ip } = await (await fetch('https://api.ipify.org?format=json')).json();
+  let ip;
+  try { ip = (await (await fetch('https://api.ipify.org?format=json')).json()).ip; }
+  catch { ip = (await (await fetch('https://ipv4.icanhazip.com')).text()).trim(); }
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('wcam:' + ip)));
-  return 'wcam-lobby-' + [...h.slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-// Keeps a peer registered under a fixed id: reconnects after drops, re-creates it if destroyed (e.g. id still held by a closed tab).
-function keepPeer(id, setup, alive = () => true) {
-  const peer = new Peer(id);
-  peer.once('open', () => setup(peer));
-  peer.on('disconnected', () => setTimeout(() => peer.destroyed || !alive() || peer.reconnect(), 3000));
-  peer.on('close', () => alive() && setTimeout(() => keepPeer(id, setup, alive), 3000));
-  peer.on('error', e => console.warn('peer', id, e.type));
+  return 'lobby-' + [...h.slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 // LAN has bandwidth to spare; browsers default to a low WebRTC bitrate.
-const boost = pc => pc.addEventListener('connectionstatechange', () => pc.connectionState === 'connected' &&
-  pc.getSenders().forEach(s => {
-    const p = s.getParameters();
-    if (p.encodings?.[0]) { p.encodings[0].maxBitrate = 8e6; s.setParameters(p).catch(() => {}); }
-  }));
+const boost = pc => pc?.getSenders().forEach(s => {
+  const p = s.getParameters();
+  if (s.track?.kind === 'video' && p.encodings?.[0]) { p.encodings[0].maxBitrate = 8e6; s.setParameters(p).catch(() => {}); }
+});
 
 function camera() {
   $('#cam').hidden = false;
-  const me = ls['wcam-id'] ||= newId();
-  say('#cam-code', me);
+  const code = ls['wcam-code'] ||= newCode();
   const facing = () => ls['wcam-facing'] || 'environment';
-  const stop = s => s?.getTracks().forEach(t => t.stop());
-  let active, stream, lobby;
-  const end = () => { stop(stream); stream = active = null; say('#cam-status', 'Waiting for computer…'); };
+  const showCode = () => { $('#cam-code-row').hidden = !!ls['wcam-paired']; say('#cam-code', code); };
+  showCode();
+  let stream, lobby;
+  const end = () => { stream?.then(s => s.getTracks().forEach(t => t.stop())).catch(() => {}); stream = null; say('#cam-status', 'Waiting for computer…'); };
+  end();
 
-  keepPeer(me, peer => {
-    end();
-    peer.on('connection', conn => {
-      if (!ls['wcam-trusted']) { ls['wcam-trusted'] = conn.peer; lobby?.destroy(); } // trust the first computer that connects
-      if (conn.peer !== ls['wcam-trusted']) return conn.close();
-      conn.on('open', async () => {
-        end();
-        active = conn;
-        let s;
-        try {
-          s = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
-            facingMode: facing(), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
-        } catch (e) { say('#cam-status', 'Camera blocked: ' + e.message); return conn.close(); }
-        if (active !== conn) return stop(s); // a newer connection took over while we waited
-        stream = s;
-        const pc = peer.call(conn.peer, s).peerConnection;
-        boost(pc);
-        // PeerJS doesn't notice a vanished computer; free the camera ourselves (the computer re-dials after blips)
-        pc.addEventListener('connectionstatechange', () => ['disconnected', 'failed', 'closed'].includes(pc.connectionState) && conn.close());
-        say('#cam-status', 'Streaming to computer');
-      });
-      conn.on('close', () => active === conn && end());
-    });
+  const room = join(code, code);
+  room.onPeerJoin(async ({ peerId }) => {
+    if (!ls['wcam-paired']) { ls['wcam-paired'] = 1; lobby?.leave(); showCode(); } // first computer in = paired; stop advertising on the network
+    stream ||= navigator.mediaDevices.getUserMedia({ audio: false, video: {
+      facingMode: facing(), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
+    try {
+      await room.addStream(await stream, { target: peerId });
+      boost(room.getPeers()[peerId]?.connection);
+      say('#cam-status', 'Streaming to computer');
+    } catch (e) { say('#cam-status', 'Camera blocked: ' + e.message); stream = null; }
   });
+  // camera only stays on while at least one computer is watching
+  room.onPeerLeave(() => Object.keys(room.getPeers()).length || end());
 
-  if (!ls['wcam-trusted']) lobbyId()
-    .then(id => keepPeer(id, p => { lobby = p; p.on('connection', c => c.on('open', () => c.send(me))); }, () => !ls['wcam-trusted']))
-    .catch(() => say('#cam-status', 'Auto-discovery unavailable. Type the phone code on the computer.'));
+  if (!ls['wcam-paired']) lobbyId().then(id => {
+    if (ls['wcam-paired']) return;
+    lobby = join(id, id);
+    const pair = lobby.makeAction('pair');
+    lobby.onPeerJoin(({ peerId }) => pair.send(code, { target: peerId }));
+  }).catch(() => say('#cam-status', 'Auto-discovery unavailable. Type the phone code on the computer.'));
 
   $('#flip').onclick = () => { ls['wcam-facing'] = facing() === 'user' ? 'environment' : 'user'; location.reload(); };
   // OLED: drift the dim text so nothing burns in on an always-on screen
@@ -75,50 +66,37 @@ function camera() {
 }
 
 function computer(obs) {
-  const pcId = q.get('pc') || (ls['wcam-pc'] ||= newId());
   let phone = q.get('phone') || ls['wcam-phone'];
   const video = obs ? $('#view') : $('#preview');
   const status = t => obs || say('#pc-status', t);
-  const showLink = () => {
-    $('#obs').hidden = false;
-    $('#obs-link').value = `${location.origin}${location.pathname}?phone=${phone}&pc=${pcId}`;
-  };
-  if (obs) video.hidden = false; else { $('#pc').hidden = false; if (phone) showLink(); }
+  if (obs) video.hidden = false; else $('#pc').hidden = false;
   video.onplaying = () => status('Live');
 
-  let peer, conn, since = 0;
-  const lobby = phone ? null : lobbyId().catch(() => null);
-  keepPeer(pcId, p => {
-    peer = p;
-    p.on('call', call => {
-      call.answer();
-      call.on('stream', s => { video.srcObject = s; });
-      call.on('close', () => { video.srcObject = null; });
-    });
-    p.on('error', e => { if (e.type === 'peer-unavailable') since = 0; });
-  });
+  const watch = () => {
+    if (!obs) { $('#obs').hidden = false; $('#obs-link').value = `${location.origin}${location.pathname}?phone=${phone}`; }
+    status('Connecting to phone…');
+    const room = join(phone, phone);
+    room.onPeerStream(s => { video.srcObject = s; });
+    room.onPeerLeave(() => { video.srcObject = null; status('Phone went away. Waiting for it to come back…'); });
+  };
 
-  // Retry forever: the phone may be asleep, reloading, or not set up yet.
-  setInterval(async () => {
-    if (!peer || peer.disconnected || conn?.open || Date.now() - since < 10000) return;
-    conn?.close();
-    since = Date.now();
-    const target = phone || await lobby;
-    if (!target) return status('Auto-discovery unavailable. Enter the phone code below.');
-    status(phone ? 'Connecting to phone…' : 'Looking for the phone on this network…');
-    conn = peer.connect(target);
-    conn.on('data', id => {
-      if (phone) return;
-      phone = ls['wcam-phone'] = id;
-      showLink();
-      conn.close();
-      since = 0;
-    });
-  }, 2000);
+  if (phone) watch();
+  else {
+    status('Looking for the phone on this network…');
+    lobbyId().then(id => {
+      const lobby = join(id, id);
+      lobby.makeAction('pair').onMessage(code => {
+        if (phone) return;
+        phone = ls['wcam-phone'] = code;
+        lobby.leave();
+        watch();
+      });
+    }).catch(() => status('Auto-discovery unavailable. Enter the phone code below.'));
+  }
 
   if (obs) return;
   $('#copy').onclick = () => navigator.clipboard.writeText($('#obs-link').value);
-  $('#use-code').onclick = () => { ls['wcam-phone'] = $('#code').value.trim(); location.reload(); };
+  $('#use-code').onclick = () => { ls['wcam-phone'] = $('#code').value.trim().toLowerCase(); location.reload(); };
 }
 
 document.querySelectorAll('.reset').forEach(b => b.onclick = () => { ls.clear(); location.reload(); });

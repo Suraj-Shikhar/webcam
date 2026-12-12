@@ -2,6 +2,13 @@
   "name": "webcam-browser",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node test/e2e.mjs" },
-  "devDependencies": { "playwright-core": "^1.0.0" }
+  "scripts": {
+    "test": "node test/e2e.mjs",
+    "bundle": "esbuild node_modules/trystero/dist/index.mjs --bundle --format=esm --minify --target=safari15,chrome90,firefox90 --legal-comments=none --outfile=trystero.js \"--banner:js=/*! trystero + @noble/secp256k1, MIT licensed. License texts: THIRD_PARTY_LICENSES.txt */\""
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "playwright-core": "^1.0.0",
+    "trystero": "^0.27.0"
+  }
 }
