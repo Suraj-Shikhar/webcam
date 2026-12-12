@@ -20,11 +20,16 @@ async function lobbyId() {
   return 'lobby-' + [...h.slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-// LAN has bandwidth to spare; browsers default to a low WebRTC bitrate.
+// LAN has bandwidth to spare; browsers default to a low WebRTC bitrate. Under load, drop detail rather than frames: stutter reads as lag.
 const boost = pc => pc?.getSenders().forEach(s => {
   const p = s.getParameters();
-  if (s.track?.kind === 'video' && p.encodings?.[0]) { p.encodings[0].maxBitrate = 8e6; s.setParameters(p).catch(() => {}); }
+  if (s.track?.kind !== 'video' || !p.encodings?.[0]) return;
+  Object.assign(p.encodings[0], { maxBitrate: 20e6, maxFramerate: 30 });
+  p.degradationPreference = 'maintain-framerate';
+  s.setParameters(p).catch(() => {});
 });
+// The receiver normally buffers frames to smooth over internet jitter; a LAN barely has any, so play them as soon as they arrive.
+const noBuffer = pc => pc?.getReceivers().forEach(r => { r.jitterBufferTarget = 0; r.playoutDelayHint = 0; });
 
 function camera() {
   $('#cam').hidden = false;
@@ -76,7 +81,7 @@ function computer(obs) {
     if (!obs) { $('#obs').hidden = false; $('#obs-link').value = `${location.origin}${location.pathname}?phone=${phone}`; }
     status('Connecting to phone…');
     const room = join(phone, phone);
-    room.onPeerStream(s => { video.srcObject = s; });
+    room.onPeerStream((s, peerId) => { video.srcObject = s; noBuffer(room.getPeers()[peerId]?.connection); });
     room.onPeerLeave(() => { video.srcObject = null; status('Phone went away. Waiting for it to come back…'); });
   };
 
