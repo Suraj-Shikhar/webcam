@@ -24,7 +24,7 @@ async function lobbyId() {
 const boost = pc => pc?.getSenders().forEach(s => {
   const p = s.getParameters();
   if (s.track?.kind !== 'video' || !p.encodings?.[0]) return;
-  Object.assign(p.encodings[0], { maxBitrate: 20e6, maxFramerate: 30 });
+  Object.assign(p.encodings[0], { maxBitrate: 20e6, maxFramerate: 60 });
   p.degradationPreference = 'maintain-framerate';
   s.setParameters(p).catch(() => {});
 });
@@ -45,7 +45,7 @@ function camera() {
   room.onPeerJoin(async ({ peerId }) => {
     if (!ls['wcam-paired']) { ls['wcam-paired'] = 1; lobby?.leave(); showCode(); } // first computer in = paired; stop advertising on the network
     stream ||= navigator.mediaDevices.getUserMedia({ audio: false, video: {
-      facingMode: facing(), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
+      facingMode: facing(), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } } });
     try {
       await room.addStream(await stream, { target: peerId });
       boost(room.getPeers()[peerId]?.connection);
