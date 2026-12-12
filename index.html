@@ -53,6 +53,8 @@
 
 <video id="view" autoplay muted playsinline hidden></video>
 
+<!-- iOS 16 (iPhone X's last) lacks Promise.withResolvers, which trystero.js needs; classic scripts run before modules -->
+<script>Promise.withResolvers ||= function () { let resolve, reject; const promise = new this((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
